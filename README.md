@@ -99,8 +99,9 @@ On the browser page:
 
 - Button 1 opens the camera/file picker when a new image is needed; otherwise
   it resumes the current image.
-- Button 2 stops the current audio and creates a new summary from all original
-  sentences heard completely so far. The first interrupted sentence is used
+- Button 2 stops the audio if any is playing. Pressed again while nothing is
+  playing, it creates a new summary from all original sentences heard completely
+  so far. The first interrupted sentence is used
   as a fallback when no sentence has finished.
 - Button 3 starts microphone recording; press it again to stop, transcribe, and
   answer from any relevant passage in the text heard from the current image.
@@ -109,6 +110,17 @@ On the Raspberry Pi, press Button 1 briefly to keep its normal capture/resume
 behavior. Hold Button 1 for 1.5 seconds to discard the current page in any state,
 capture a new page, and start reading it automatically. The long press emits only
 the new-page action; releasing the button does not also resume the discarded page.
+
+Button 2 works the same way on the Pi: the first press stops, the second press
+summarizes. While stopped, Button 1 resumes and Button 3 asks a question.
+
+The Pi keeps the last captured page across restarts. After start-up, press
+Button 3 to hear that page again from the beginning; once a page is loaded,
+Button 3 asks questions as usual. The photo is saved right after capture and its
+text when OCR completes, so reopening normally needs no new OCR request. If the
+power went off before OCR finished, the saved photo is recognized again. The
+files live in `~/.local/state/img2speech` (change with `--state-dir`) and are
+replaced by each new photo. The browser simulator does not keep pages.
 
 JPEG/JPG and PNG uploads are supported and limited to 20 MiB. Browser sessions live in memory only, and the
 server retains at most 32 sessions.
@@ -119,7 +131,9 @@ Button 1 accepts JPEG or PNG data for a new image or an empty body to resume. Bu
 uses an empty body to begin recording and WAV, WebM, or Ogg data to finish it.
 When Button 2 or Button 3 interrupts browser narration, the client also sends
 the optional `generation` and `played_seconds` query parameters so the server
-resumes from the first sentence that was not completely heard.
+resumes from the first sentence that was not completely heard. `POST /button/2`
+also accepts `action=pause` to stop without summarizing; the default is
+`action=summary`.
 
 ## How the live streaming works
 
@@ -216,8 +230,8 @@ Tài liệu tiếng Việt:
    recording must create a WAV. Recording stops on the second Button 3 press
    (SIGINT, then terminate/kill fallback) or automatically after 60 seconds.
 5. Start the controller with the `device_reader.py` command shown above.
-   Button 1 captures/reads or resumes, Button 2 stops/summarizes, and Button 3
-   toggles a question recording. One local beep marks recording start, two mark
+   Button 1 captures/reads or resumes, Button 2 stops and then summarizes, and
+   Button 3 reopens the saved page after start-up or toggles a question recording. One local beep marks recording start, two mark
    recording stop, and a separate low pattern reports errors.
 6. A different audio player can be substituted with
    `--player "mpv --demuxer=rawaudio ..."` etc. (it must accept raw PCM on

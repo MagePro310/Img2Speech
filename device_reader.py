@@ -11,20 +11,25 @@ import sys
 import tempfile
 import threading
 import time
+from functools import partial
 from pathlib import Path
 
 from dotenv import load_dotenv
 from openai import OpenAI
 
 from ocr_to_speech import DEFAULT_OCR_MODEL, DEFAULT_TTS_MODEL
-from read_aloud import DEFAULT_PLAYER, DEFAULT_VOICE
+from read_aloud import DEFAULT_PLAYER, DEFAULT_VOICE, PCM_BYTES_PER_SEC
 from reader_controller import ReaderController, ReaderError, ReaderState
+from saved_page import SavedPageStore
 from spoken_notices import SpokenNoticeCache, beep_pcm
 
 DEFAULT_BUTTON1_PIN = 17
 DEFAULT_BUTTON2_PIN = 27
 DEFAULT_BUTTON3_PIN = 22
 BUTTON1_NEW_IMAGE_HOLD_SECONDS = 1.5
+DEFAULT_STATE_DIR = "~/.local/state/img2speech"
+# Assumed speaker start-up delay. Erring high repeats a sentence; erring low skips.
+PLAYER_LATENCY_SECONDS = 0.2
 
 
 def command_args(template, output_path):
@@ -124,11 +129,39 @@ class Recorder:
                 output_path.unlink()
             return None
         if not output_path or not output_path.is_file() or output_path.stat().st_size == 0:
+            if output_path:
+                output_path.unlink(missing_ok=True)
             raise ReaderError("Record command did not create a non-empty WAV file.")
         header = output_path.read_bytes()[:12]
         if len(header) < 12 or header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+            output_path.unlink(missing_ok=True)
             raise ReaderError("Record command output is not a valid WAV file.")
         return output_path
+
+
+class PlaybackClock:
+    """Estimate how much PCM was heard, not just written to the player's pipe.
+
+    The pipe and the player buffer one to two seconds of audio, so a sentence
+    can be fully written while its ending has not reached the speaker yet.
+    """
+
+    def __init__(self, now=time.monotonic):
+        self.now = now
+        self.lock = threading.Lock()
+        self.written_seconds = 0.0
+        self.play_end = 0.0
+
+    def wrote(self, byte_count):
+        with self.lock:
+            seconds = byte_count / PCM_BYTES_PER_SEC
+            self.written_seconds += seconds
+            self.play_end = max(self.play_end, self.now()) + seconds
+
+    def played_seconds(self):
+        with self.lock:
+            unheard = max(0.0, self.play_end + PLAYER_LATENCY_SECONDS - self.now())
+            return max(0.0, self.written_seconds - unheard)
 
 
 def play_pcm(player_command, chunks):
@@ -139,7 +172,7 @@ def play_pcm(player_command, chunks):
             player.stdin.flush()
         player.stdin.close()
         player.wait()
-    except Exception:
+    except BaseException:  # includes Ctrl+C and SIGTERM during a notice
         player.kill()
         player.wait()
         raise
@@ -157,8 +190,10 @@ class DeviceReader:
         )
         self.events = queue.Queue()
         self.recorder = Recorder(args.record_command)
+        self.saved_page = SavedPageStore(args.state_dir)
         self.workdir = tempfile.TemporaryDirectory(prefix="img2speech-")
         self.player = None
+        self.playback = None
         self.player_lock = threading.Lock()
         self.record_timer = None
         self.recording_token = 0
@@ -176,41 +211,61 @@ class DeviceReader:
             self.buttons.append(button)
 
     def stop_player(self):
+        """Stop audio, rewind to the first unheard sentence; return if it played."""
         with self.player_lock:
-            player = self.player
-            self.player = None
-        if player and player.poll() is None:
+            player, playback = self.player, self.playback
+            self.player = self.playback = None
+        if player is None:
+            return False
+        task, clock = playback
+        played_seconds = clock.played_seconds()
+        if player.poll() is None:
             player.kill()
             player.wait()
+        if task.kind == "reading":
+            self.controller.sync_web_playback(task.generation, played_seconds)
+        return True
 
     def start_audio(self, task):
-        if task is None:
+        # A superseded result may still be queued; it must not stop newer audio.
+        if task is None or task.cancel_event.is_set():
             return
         self.stop_player()
+        try:
+            player = subprocess.Popen(shlex.split(self.args.player), stdin=subprocess.PIPE)
+        except (OSError, ValueError) as exc:
+            self.controller.pause()
+            self.events.put(("playback_error", exc))
+            return
+        clock = PlaybackClock()
+        with self.player_lock:
+            self.player, self.playback = player, (task, clock)
 
         def worker():
-            player = subprocess.Popen(shlex.split(self.args.player), stdin=subprocess.PIPE)
-            with self.player_lock:
-                self.player = player
+            error = None
             try:
-                for chunk in self.controller.iter_audio(task):
-                    player.stdin.write(chunk)
-                    player.stdin.flush()
+                try:
+                    for chunk in self.controller.iter_audio(task):
+                        player.stdin.write(chunk)
+                        player.stdin.flush()
+                        clock.wrote(len(chunk))
+                except (BrokenPipeError, ConnectionResetError):
+                    raise
+                except Exception as exc:
+                    error = exc  # let audio that is already buffered finish
                 player.stdin.close()
                 player.wait()
-            except (BrokenPipeError, OSError):
+            except OSError:
                 if player.poll() is None:
                     player.kill()
                     player.wait()
-            except Exception as exc:
-                if player.poll() is None:
-                    player.kill()
-                    player.wait()
-                self.events.put(("playback_error", exc))
             finally:
                 with self.player_lock:
-                    if self.player is player:
-                        self.player = None
+                    current = self.player is player
+                    if current:
+                        self.player = self.playback = None
+                if error is not None and current:
+                    self.events.put(("playback_error", error))
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -264,16 +319,55 @@ class DeviceReader:
             self.record_timer = None
         return self.recorder.stop(discard=discard)
 
+    def remember_text(self, digest, sentences):
+        try:
+            self.saved_page.save_text(digest, sentences)
+        except OSError as exc:
+            print(f"Could not save page text: {exc}", file=sys.stderr)
+
     def new_image(self):
         self.stop_player()
         self.stop_recording(discard=True)
         # Invalidate OCR before camera startup, which may take up to 30 seconds.
         self.controller.discard_image()
+        for old_image in Path(self.workdir.name).glob("capture-*.jpg"):
+            old_image.unlink(missing_ok=True)
         self.speak_notice("capture_start")
         image = Path(self.workdir.name) / f"capture-{time.time_ns()}.jpg"
         capture_image(self.args.capture_command, image)
+        on_transcript = None
+        try:
+            # Save now rather than at shutdown, so a power cut keeps the page.
+            digest = self.saved_page.save_image(image)
+            on_transcript = partial(self.remember_text, digest)
+        except OSError as exc:
+            print(f"Could not save page image: {exc}", file=sys.stderr)
         self.speak_notice("image_processing")
-        self.start_audio(self.controller.load_image(image))
+        self.start_audio(
+            self.controller.load_image(image, on_transcript=on_transcript)
+        )
+
+    def needs_page(self):
+        """True when nothing is loaded, or the page failed before any sentence."""
+        session = self.controller.session
+        return session is None or (
+            self.controller.state == ReaderState.ERROR and session.cursor == 0
+        )
+
+    def restore_page(self):
+        """Read the last captured page from the start; False if none is saved."""
+        saved = self.saved_page.load()
+        if saved is None:
+            return False
+        image, digest, sentences = saved
+        self.stop_player()
+        self.controller.discard_image()
+        self.speak_notice("restore_start")
+        self.start_audio(self.controller.load_image(
+            image, sentences=sentences,
+            on_transcript=partial(self.remember_text, digest),
+        ))
+        return True
 
     def resume(self):
         self.stop_player()
@@ -291,27 +385,49 @@ class DeviceReader:
                 self.new_image()
 
     def handle_button2(self):
-        self.stop_player()
+        was_playing = self.stop_player()
         self.stop_recording(discard=True)
+        if self.controller.session is None:
+            raise ReaderError("No active image to summarize.")
+        if was_playing or self.controller.state == ReaderState.READING:
+            self.controller.pause()
+            self.speak_notice("read_paused")
+            return
         self.controller.cancel_audio()
         self.speak_notice("summary_start")
         self.async_call("summary", self.controller.button2)
+
+    def finish_question(self, audio_path):
+        try:
+            return self.controller.button3_finish(audio_path)
+        finally:
+            audio_path.unlink(missing_ok=True)
 
     def handle_button3(self):
         if self.controller.state == ReaderState.PROCESSING_QUESTION:
             self.speak_notice("question_wait")
             return
         if self.controller.state == ReaderState.RECORDING:
-            audio_path = self.stop_recording(discard=False)
-            self.speak_notice("record_stop")
-            self.async_call("answer", lambda: self.controller.button3_finish(audio_path))
+            try:
+                audio_path = self.stop_recording(discard=False)
+                self.speak_notice("record_stop")
+            except Exception:
+                self.controller.pause()
+                raise
+            self.async_call("answer", lambda: self.finish_question(audio_path))
+            return
+        if self.needs_page() and self.restore_page():
             return
         self.stop_player()
         if not self.controller.button3_start():
             return
-        self.speak_notice("record_start")
         audio_path = Path(self.workdir.name) / f"question-{time.time_ns()}.wav"
-        self.recorder.start(audio_path)
+        try:
+            self.speak_notice("record_start")
+            self.recorder.start(audio_path)
+        except Exception:
+            self.controller.pause()
+            raise
         self.recording_token += 1
         recording_token = self.recording_token
         self.record_timer = threading.Timer(
@@ -395,7 +511,17 @@ def build_parser():
     parser.add_argument("--stt-model", default="gpt-4o-mini-transcribe")
     parser.add_argument("--qa-model", default="gpt-4o-mini")
     parser.add_argument("--max-record-seconds", type=float, default=60)
+    parser.add_argument(
+        "--state-dir", default=DEFAULT_STATE_DIR,
+        help="directory keeping the last captured page across restarts "
+             f"(default: {DEFAULT_STATE_DIR})",
+    )
     return parser
+
+
+def request_shutdown(signum, frame):
+    """Give `systemctl stop` the same cleanup path as Ctrl+C."""
+    raise KeyboardInterrupt
 
 
 def main():
@@ -409,6 +535,7 @@ def main():
     load_dotenv(Path(__file__).with_name(".env"))
     if not os.environ.get("OPENAI_API_KEY"):
         sys.exit("OPENAI_API_KEY is not set.")
+    signal.signal(signal.SIGTERM, request_shutdown)
     DeviceReader(args, OpenAI()).run()
 
 

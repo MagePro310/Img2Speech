@@ -65,8 +65,8 @@ sudo poweroff
 | Chức năng | GPIO BCM | Chân vật lý | Đầu còn lại |
 |---|---:|---:|---|
 | Nút 1 — chụp/đọc tiếp/đổi trang | GPIO17 | Pin 11 | GND |
-| Nút 2 — tóm tắt | GPIO27 | Pin 13 | GND |
-| Nút 3 — hỏi/hoàn tất câu hỏi | GPIO22 | Pin 15 | GND |
+| Nút 2 — dừng/tóm tắt | GPIO27 | Pin 13 | GND |
+| Nút 3 — mở bài đã lưu/hỏi/hoàn tất câu hỏi | GPIO22 | Pin 15 | GND |
 | GND chung | GND | Pin 6 | Ba nút dùng chung |
 
 ```text
@@ -270,8 +270,8 @@ Khi thấy `Three-button reader ready. Press Ctrl+C to stop.`, thử theo thứ 
 
 1. Đặt trang trước camera, nhấn ngắn Nút 1 và chờ “Đang chụp ảnh”, “Đang xử lý
    ảnh”, “Bắt đầu đọc”. Ảnh được OCR và đọc tự động; không cần bấm lần nữa.
-2. Đang đọc, nhấn Nút 2 để nghe tóm tắt. Sau khi tóm tắt xong, nhấn ngắn Nút 1
-   để đọc tiếp từ đầu câu bị ngắt.
+2. Đang đọc, nhấn Nút 2 để dừng, nhấn Nút 2 lần nữa để nghe tóm tắt. Sau đó nhấn
+   ngắn Nút 1 để đọc tiếp từ đầu câu bị ngắt.
 3. Nhấn Nút 3, chờ một beep rồi mới nói. Nhấn Nút 3 lần hai; hai beep xác nhận
    đã dừng ghi, sau đó hệ thống trả lời. Câu hỏi tự dừng sau 60 giây nếu không
    bấm lần hai.
@@ -364,9 +364,11 @@ systemctl status img2speech.service --no-pager
 | Thao tác | Kết quả |
 |---|---|
 | Nhấn ngắn Nút 1 khi chưa có trang/đang đọc/đã đọc xong | Chụp trang mới và tự đọc |
-| Nhấn ngắn Nút 1 sau tóm tắt hoặc trả lời | Đọc tiếp từ đầu câu bị ngắt |
+| Nhấn ngắn Nút 1 khi đang dừng, sau tóm tắt hoặc trả lời | Đọc tiếp từ đầu câu bị ngắt |
 | Giữ Nút 1 khoảng 1,5 giây | Luôn bỏ trang hiện tại, chụp và đọc trang mới |
-| Nhấn Nút 2 | Dừng âm thanh và tóm tắt phần đã nghe |
+| Nhấn Nút 2 khi đang phát | Dừng âm thanh |
+| Nhấn Nút 2 khi đang dừng | Tóm tắt phần đã nghe |
+| Nhấn Nút 3 khi mới bật máy | Đọc lại trang chụp gần nhất từ đầu |
 | Nhấn Nút 3, chờ một beep rồi nói | Bắt đầu ghi câu hỏi |
 | Nhấn Nút 3 lần hai | Dừng ghi; hai beep rồi xử lý và trả lời |
 
@@ -453,8 +455,9 @@ sudo systemctl stop img2speech.service
 sudo poweroff
 ```
 
-Chờ Pi tắt hoàn toàn rồi mới ngắt nguồn. Khởi động lại, mất điện hoặc restart
-service sẽ làm mất trang, tiến độ đọc và ngữ cảnh hỏi đáp đang giữ trong RAM.
+Chờ Pi tắt hoàn toàn rồi mới ngắt nguồn. Trang chụp gần nhất được giữ trong
+`~/.local/state/img2speech`, nhấn Nút 3 sau khi bật máy để đọc lại từ đầu. Tiến độ
+đọc và ngữ cảnh hỏi đáp chỉ nằm trong RAM nên sẽ mất.
 
 ## Tài liệu chính thức tham khảo
 

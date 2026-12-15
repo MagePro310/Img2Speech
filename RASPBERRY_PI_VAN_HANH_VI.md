@@ -9,9 +9,9 @@ microphone, loa và ba nút. Nếu chưa hoàn tất phần cài đặt hoặc s
 
 | Nút | GPIO BCM | Chân vật lý | Thao tác |
 |---|---:|---:|---|
-| Nút 1 | GPIO 17 | Pin 11 | Nhấn ngắn để chụp khi chưa có trang, đang đọc hoặc đã đọc xong; sau tóm tắt/trả lời thì nhấn ngắn để đọc tiếp. Giữ 1,5 giây để luôn bỏ trang hiện tại và chụp trang mới |
-| Nút 2 | GPIO 27 | Pin 13 | Dừng âm thanh hiện tại và tóm tắt phần đã nghe |
-| Nút 3 | GPIO 22 | Pin 15 | Nhấn lần một để bắt đầu hỏi; nhấn lần hai để kết thúc và nhận câu trả lời |
+| Nút 1 | GPIO 17 | Pin 11 | Nhấn ngắn để chụp khi chưa có trang, đang đọc hoặc đã đọc xong; đang dừng hoặc sau tóm tắt/trả lời thì nhấn ngắn để đọc tiếp. Giữ 1,5 giây để luôn bỏ trang hiện tại và chụp trang mới |
+| Nút 2 | GPIO 27 | Pin 13 | Nhấn lần một để dừng âm thanh đang phát; nhấn lần hai để tóm tắt phần đã nghe |
+| Nút 3 | GPIO 22 | Pin 15 | Mới bật máy: đọc lại bài gần nhất. Khi đã có trang: nhấn lần một để bắt đầu hỏi; nhấn lần hai để kết thúc và nhận câu trả lời |
 
 Đầu còn lại của cả ba nút nối GND, ví dụ chân vật lý 6. Chương trình dùng số
 GPIO theo chuẩn **BCM**, không dùng số chân vật lý làm tham số phần mềm.
@@ -87,12 +87,27 @@ Không chạy chương trình bằng `sudo` hoặc tài khoản root.
 Lưu ý: khi hệ thống đang đọc, một lần nhấn ngắn Nút 1 cũng chuyển sang chụp
 trang mới. Không nhấn Nút 1 nếu chỉ muốn tiếp tục nghe trang hiện tại.
 
-## 5. Tóm tắt rồi đọc tiếp
+### Đọc lại bài gần nhất sau khi bật máy
 
-1. Trong lúc đang nghe, nhấn Nút 2.
-2. Âm thanh hiện tại dừng và thiết bị nói “Bắt đầu tóm tắt.”
-3. Chờ bản tóm tắt, sau đó thiết bị nói “Tóm tắt xong.”
-4. Nhấn ngắn Nút 1 để tiếp tục từ đầu câu đã bị ngắt.
+1. Chờ chương trình khởi động xong rồi nhấn Nút 3.
+2. Thiết bị nói “Đang mở lại bài gần nhất” và đọc trang đó từ đầu.
+3. Từ lúc này Nút 3 trở lại chức năng đặt câu hỏi.
+
+Nếu chưa từng chụp trang nào, thiết bị nói “Vui lòng chụp ảnh trước.” Nếu lần
+trước tắt máy khi chưa nhận dạng xong chữ, thiết bị nhận dạng lại từ ảnh đã lưu
+nên phải chờ lâu hơn. Nút 3 cũng mở lại bài đã lưu khi lần chụp mới bị lỗi.
+
+## 5. Dừng, tóm tắt rồi đọc tiếp
+
+1. Trong lúc đang nghe, nhấn Nút 2. Âm thanh dừng và thiết bị nói “Đã dừng đọc.”
+2. Trong lúc dừng, chọn một trong ba thao tác:
+   - Nhấn ngắn Nút 1 để đọc tiếp từ đầu câu đã bị ngắt.
+   - Nhấn Nút 2 lần nữa để nghe tóm tắt.
+   - Nhấn Nút 3 để đặt câu hỏi.
+3. Nếu chọn tóm tắt, thiết bị nói “Bắt đầu tóm tắt”, đọc bản tóm tắt rồi nói
+   “Tóm tắt xong.” Nhấn ngắn Nút 1 để đọc tiếp.
+
+Nhấn Nút 2 trong lúc đang phát bản tóm tắt hoặc câu trả lời cũng sẽ dừng phần đó.
 
 Bản tóm tắt chỉ dựa trên các câu gốc đã nghe hoàn chỉnh. Nếu bị ngắt ngay ở
 câu đầu tiên, hệ thống dùng câu đầu đã bắt đầu làm dữ liệu dự phòng. Nội dung
@@ -129,17 +144,19 @@ nhấn Nút 2 sẽ bỏ bản ghi và chuyển sang tóm tắt.
 
 Thao tác giữ chỉ phát một lệnh chụp mới; khi nhả nút, hệ thống không đồng thời
 đọc tiếp trang đã bỏ. Trang cũ, con trỏ, tóm tắt và câu hỏi/trả lời gần nhất bị
-xóa. Nếu camera chụp thất bại, trang cũ vẫn được xem là đã bỏ; sửa lỗi camera
-rồi nhấn Nút 1 để thử chụp lại.
+xóa. Nếu camera chụp thất bại, nhấn Nút 1 để thử chụp lại hoặc nhấn Nút 3 để
+đọc lại bài đã lưu gần nhất từ đầu.
 
 Khi chủ động đổi trang, nên dùng thao tác giữ 1,5 giây để kết quả không phụ
-thuộc trạng thái hiện tại. Thao tác này không thể hoàn tác.
+thuộc trạng thái hiện tại. Khi ảnh mới đã chụp xong, trang cũ không thể lấy lại.
 
 ## 8. Ý nghĩa thông báo và tiếng beep
 
 | Tín hiệu | Ý nghĩa |
 |---|---|
 | “Bắt đầu đọc” / “Tiếp tục đọc” | Đang phát nội dung trang mới / trang đang dở |
+| “Đã dừng đọc” | Đã dừng âm thanh; chờ thao tác tiếp theo |
+| “Đang mở lại bài gần nhất” | Đang đọc lại trang đã lưu từ đầu |
 | “Đã đọc xong” | Đã hết nội dung trang hiện tại |
 | Một beep sau lời báo ghi âm | Microphone bắt đầu ghi; có thể nói câu hỏi |
 | Hai beep trước lời báo xử lý | Microphone đã dừng; hệ thống bắt đầu xử lý câu hỏi |
@@ -228,12 +245,20 @@ Kiểm tra microphone, sound card thu âm và nhớ chỉ nói sau một tiếng
 - Service ở trạng thái `active (running)` và không bị restart liên tục.
 - Camera nhìn trọn trang, đủ sáng, không rung và không bị lóa.
 - Loa nghe rõ; microphone thu được giọng nói.
-- Ba nút phản hồi đúng: Nút 1 đọc/chụp, Nút 2 tóm tắt, Nút 3 hỏi đáp.
+- Ba nút phản hồi đúng: Nút 1 đọc/chụp, Nút 2 dừng/tóm tắt, Nút 3 mở bài
+  cũ/hỏi đáp.
 - Thử giữ Nút 1 để chắc chức năng đổi trang mới hoạt động.
 - Khi có lỗi, ghi lại thời điểm và lấy log bằng `journalctl` trước khi restart.
 
-Khởi động lại service, khởi động lại Raspberry Pi hoặc mất điện sẽ làm mất trang,
-tiến độ đọc và ngữ cảnh hiện tại. Tránh bấm liên tục khi thiết bị đang phát lời
+Khi khởi động lại hoặc mất điện, trang chụp gần nhất vẫn được giữ; nhấn Nút 3 để
+đọc lại từ đầu. Tiến độ đọc và câu hỏi/trả lời thì không được giữ. Máy chỉ lưu một
+trang trong `~/.local/state/img2speech`; ảnh mới thay ảnh cũ. Muốn xóa trang đã lưu:
+
+```bash
+rm ~/.local/state/img2speech/last_page.jpg ~/.local/state/img2speech/last_page.json
+```
+
+Tránh bấm liên tục khi thiết bị đang phát lời
 báo hoặc đang xử lý; các thao tác có thể được xếp hàng và phản hồi muộn.
 
 Ảnh, âm thanh câu hỏi và văn bản OCR được gửi đến OpenAI để xử lý và có thể

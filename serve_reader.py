@@ -62,7 +62,7 @@ audio { width: 100%; margin: 1rem 0; }
 <h1>Img2Speech</h1>
 <div class="buttons">
   <button id="b1">1 — Chụp/nạp ảnh · Đọc tiếp</button>
-  <button id="b2">2 — Dừng và tóm tắt</button>
+  <button id="b2">2 — Dừng · Tóm tắt</button>
   <button id="b3">3 — Bắt đầu hỏi</button>
 </div>
 <input id="image" type="file" accept="image/jpeg,image/png,.jpg,.jpeg,.png" capture="environment" hidden>
@@ -159,8 +159,17 @@ document.getElementById('b2').onclick = async () => {
   try {
     if (state === 'idle') { await playNotice('no_image'); return; }
     if (recorder) discardRecording();
+    const wasPlaying = Boolean(audio.getAttribute('src')) && !audio.paused && !audio.ended;
     const progress = playbackQuery();
+    // stopAudio() resets currentTime, so this position may be sent only once.
+    activeGeneration = null;
     stopAudio();
+    if (wasPlaying) {
+      await request('/button/2?sid=' + encodeURIComponent(sid) + '&action=pause' + progress,
+        {method:'POST'});
+      await playNotice('read_paused');
+      return;
+    }
     await playNotice('summary_start');
     statusEl.textContent = 'Đang tạo bản tóm tắt…';
     await request('/button/2?sid=' + encodeURIComponent(sid) + progress, {method:'POST'});
@@ -423,12 +432,19 @@ class ReaderHandler(BaseHTTPRequestHandler):
     def button2(self, sid, body, params):
         if body:
             raise ReaderError("button 2 does not accept a request body")
+        action = params.get("action", ["summary"])[0]
+        if action not in {"pause", "summary"}:
+            raise ReaderError("button 2 action must be pause or summary")
         session = self.get_session(sid)
         if not session:
             raise ReaderError("no active image")
         progress = playback_progress(params)
         if progress:
             session.controller.sync_web_playback(*progress)
+        if action == "pause":
+            session.controller.pause()
+            self.finish_response(sid, session)
+            return
         self.finish_response(sid, session, session.controller.button2())
 
     def button3(self, sid, body, params):

@@ -26,7 +26,7 @@ Phần cứng tối thiểu:
 |---|---:|---:|---|
 | Button 1 — chụp/đọc tiếp; giữ để đổi trang | GPIO 17 | Pin 11 | GND |
 | Button 2 — dừng/tóm tắt | GPIO 27 | Pin 13 | GND |
-| Button 3 — hỏi/hoàn tất câu hỏi | GPIO 22 | Pin 15 | GND |
+| Button 3 — mở bài đã lưu/hỏi/hoàn tất câu hỏi | GPIO 22 | Pin 15 | GND |
 | Mass chung | GND | Pin 6 | Ba nút có thể dùng chung |
 
 Mỗi nút nối giữa một GPIO và GND:
@@ -178,14 +178,14 @@ uv run device_reader.py \
 ### Button 1 — chụp ảnh hoặc đọc tiếp
 
 - Nhấn ngắn giữ hành vi hiện tại: chụp ảnh khi cần trang mới hoặc đọc tiếp trang
-  đang dở sau khi tóm tắt/trả lời.
+  đang dở sau khi dừng/tóm tắt/trả lời.
 - Nhấn giữ khoảng 1,5 giây ở bất kỳ trạng thái nào: dừng audio/ghi âm, hủy và xóa
   trang hiện tại, chụp ảnh mới rồi tự động OCR và đọc từ đầu. Khi nhả nút, hệ
   thống không đồng thời thực hiện thao tác nhấn ngắn.
 - Khi chưa có ảnh: loa báo “Đang chụp ảnh”, chụp JPEG, báo “Đang xử lý
   ảnh”, OCR, rồi báo “Bắt đầu đọc” trước câu đầu tiên.
 - Khi đang đọc: hủy ảnh hiện tại, chụp ảnh mới và đọc từ đầu ảnh mới.
-- Sau khi tóm tắt hoặc trả lời, nếu còn nội dung: báo “Tiếp tục đọc” và đọc
+- Sau khi dừng, tóm tắt hoặc trả lời, nếu còn nội dung: báo “Tiếp tục đọc” và đọc
   tiếp từ đầu câu bị ngắt.
 - Khi đã đọc hết: chụp ảnh mới.
 - Khi nội dung kết thúc tự nhiên: loa báo “Đã đọc xong”. Nếu audio bị ngắt thì
@@ -195,18 +195,25 @@ uv run device_reader.py \
 
 ### Button 2 — dừng và tóm tắt
 
-- Dừng bài đọc, câu trả lời hoặc summary đang phát.
-- Báo “Bắt đầu tóm tắt” trước khi gọi model; trong lúc xử lý hệ thống giữ im
+- Khi đang phát bài đọc, câu trả lời hoặc summary: dừng và báo “Đã dừng đọc”,
+  chưa gọi model tóm tắt.
+- Nhấn khi không còn âm thanh đang phát: báo “Bắt đầu tóm tắt” trước khi gọi model; trong lúc xử lý hệ thống giữ im
   lặng, không lặp thông báo.
 - Tóm tắt toàn bộ các câu gốc đã đọc hoàn chỉnh; nếu bị ngắt trong câu đầu tiên
   thì dùng câu đầu tiên làm fallback.
-- Nhấn lại sẽ tạo summary mới từ cùng phần văn bản gốc tích lũy. Summary cũ
+- Nhấn lại sau khi summary đã phát xong sẽ tạo summary mới từ cùng phần văn bản gốc tích lũy. Summary cũ
   không được nhập ngược vào nguồn.
 - Sau nội dung summary, loa báo “Tóm tắt xong”. Nhấn Button 1 để đọc tiếp nếu
   còn nội dung.
 
-### Button 3 — đặt câu hỏi
+### Button 3 — mở bài đã lưu hoặc đặt câu hỏi
 
+- Sau khi khởi động, nếu chưa có trang: báo “Đang mở lại bài gần nhất” và đọc
+  trang chụp gần nhất từ đầu. Chưa có trang đã lưu thì báo “Vui lòng chụp ảnh
+  trước”. Khi đã có trang, Button 3 dùng để đặt câu hỏi như dưới đây.
+- Ảnh được lưu ngay sau khi chụp, chữ được lưu khi OCR xong. Nếu mất điện trước
+  khi OCR xong, lần mở lại sẽ OCR từ ảnh đã lưu. Thư mục lưu mặc định là
+  `~/.local/state/img2speech` của user chạy service; đổi bằng `--state-dir`.
 - Lần nhấn thứ nhất: dừng audio hiện tại, báo “Bắt đầu ghi câu hỏi”, phát một
   tiếng beep rồi mới bắt đầu ghi. Lời báo và beep không được thu vào câu hỏi.
 - Lần nhấn thứ hai: dừng recorder trước, phát hai tiếng beep, báo “Đã ghi xong.
@@ -235,9 +242,9 @@ Thực hiện theo thứ tự:
 
 1. Khởi động chương trình và thấy dòng `Three-button reader ready`.
 2. Nhấn Button 1: nghe lần lượt thông báo chụp, xử lý, bắt đầu đọc rồi nội dung.
-3. Giữa một câu, nhấn Button 2: audio dừng, nghe thông báo bắt đầu, summary và
-   thông báo hoàn tất; nhấn Button 1 và
-   xác nhận câu bị ngắt được đọc lại từ đầu.
+3. Giữa một câu, nhấn Button 2: audio dừng và báo “Đã dừng đọc”. Nhấn Button 1 và
+   xác nhận câu bị ngắt được đọc lại từ đầu. Nhấn Button 2 hai lần: nghe thông báo
+   bắt đầu, summary và thông báo hoàn tất; nhấn Button 1 để đọc tiếp.
 4. Khi đang đọc, nhấn Button 3: nghe lời báo và một beep rồi nói câu hỏi; nhấn
    lại và nghe hai beep, lời báo xử lý, lời mở đầu, câu trả lời và lời hoàn tất.
 5. Nhấn Button 1 sau câu trả lời: bài đọc tiếp tục, không chụp ảnh mới nếu còn
@@ -246,6 +253,9 @@ Thực hiện theo thứ tự:
 7. Đọc hết ảnh rồi nhấn Button 1: camera phải chụp ảnh mới.
 8. Sau khi tóm tắt hoặc trả lời, nhấn giữ Button 1 khoảng 1,5 giây: xác nhận
    camera chụp trang mới và trang cũ không được đọc tiếp khi nhả nút.
+9. Nghe đọc xong một trang, chạy `sudo reboot`, rồi nhấn Button 3: thiết bị phải
+   đọc lại trang đó từ đầu mà không chụp ảnh. Nhấn Button 3 lần nữa phải bắt đầu
+   ghi câu hỏi.
 
 ## 7. Tự chạy khi Raspberry Pi khởi động
 

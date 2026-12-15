@@ -22,6 +22,8 @@ top-level scripts rather than an installable application package:
   and in-memory sessions.
 - `spoken_notices.py` provides shared Vietnamese status notices, a thread-safe PCM
   cache, and beep fallbacks.
+- `saved_page.py` keeps the last captured page (JPEG and completed OCR text) on disk
+  so the GPIO reader can reopen it after a restart.
 - `tests/` contains the offline `unittest` suite.
 
 Put shared reading behavior in the streaming or controller modules. Keep hardware
@@ -80,6 +82,11 @@ network access, an audio device, or Raspberry Pi hardware.
   full. An interrupted sentence must resume from its beginning. If the first
   sentence is interrupted before any sentence completes, that started sentence is
   the summary and question fallback.
+- Written PCM is not heard PCM. Adapters must report the seconds actually played
+  when they interrupt reading, so the cursor rewinds past buffered audio.
+- Button 2 stops audio that is playing; it requests a summary only when nothing is
+  playing. Button 3 reopens the saved page only when no page is loaded or the page
+  failed before its first sentence; otherwise it asks a question.
 - Summaries use only original source text heard so far; never feed an earlier
   summary back into the source. A question uses only that original source text and
   the current recognized question; never add previous questions or answers as
@@ -110,6 +117,9 @@ network access, an audio device, or Raspberry Pi hardware.
   virtual environments, caches, or bytecode. Use temporary files/directories and
   clean them on success, cancellation, and failure. Do not replace the tracked
   `sample_input.jpg` fixture unintentionally.
+- The only captured content kept across restarts is the single page in
+  `--state-dir`, outside the repository. Write it atomically, bind text to its image
+  digest, and never let a save failure stop reading. Browser sessions stay in memory.
 - Preserve subprocess safety: require the literal `{output}` placeholder, parse
   commands with `shlex.split`, pass argument lists directly, never enable
   `shell=True`, retain timeouts, validate non-empty output and JPEG/WAV signatures,

@@ -96,7 +96,8 @@ QA_PROMPT = (
     "Không coi các từ chung chung như 'ai', 'gì', 'là', 'và', 'của' là từ khóa. "
     "Nếu không có từ khóa/chủ đề liên quan hoặc nội dung "
     "thực sự không có dữ kiện cần thiết, hãy nói rõ phần đã đọc chưa có "
-    "thông tin đó. Trả lời ngắn gọn, tự nhiên và phù hợp để đọc thành tiếng."
+    "thông tin đó. Chỉ dựa vào nội dung được cung cấp, không dùng kiến thức ngoài "
+    "và không suy đoán. Trả lời ngắn gọn, tự nhiên và phù hợp để đọc thành tiếng."
 )
 
 
@@ -170,10 +171,21 @@ class ReaderController:
             self.last_reading_task = None
             self.state = ReaderState.IDLE
 
-    def _start_ocr(self, session):
-        threading.Thread(target=self._ocr_worker, args=(session,), daemon=True).start()
+    def pause(self):
+        """Stop audio or an unfinished question without starting a model call."""
+        with self.lock:
+            if self.session is None:
+                raise ReaderError("No active image to pause.")
+            self.cancel_audio()
+            self.state = (ReaderState.PAUSED if self.session.has_unread()
+                          else ReaderState.FINISHED)
 
-    def _ocr_worker(self, session):
+    def _start_ocr(self, session, on_transcript=None):
+        threading.Thread(
+            target=self._ocr_worker, args=(session, on_transcript), daemon=True
+        ).start()
+
+    def _ocr_worker(self, session, on_transcript=None):
         buffer = ""
         try:
             for delta in stream_ocr(self.client, self.ocr_model, session.image_path):
@@ -192,6 +204,9 @@ class ReaderController:
             session.mark_ocr_done()
         except Exception as exc:
             session.mark_ocr_done(exc)
+            return
+        if on_transcript and session.sentences and not session.ocr_cancel.is_set():
+            on_transcript(list(session.sentences))
 
     def _new_audio_task(self, kind, state, text=None, prefix_notice=None,
                         suffix_notice=None):
@@ -209,7 +224,11 @@ class ReaderController:
             self.state = state
             return task
 
-    def load_image(self, image_path):
+    def load_image(self, image_path, *, sentences=None, on_transcript=None):
+        """Read a page from the start, skipping OCR when its text is known.
+
+        `on_transcript` receives the sentences once OCR completes successfully.
+        """
         image_path = Path(image_path)
         if not image_path.is_file():
             raise ReaderError(f"Image not found: {image_path}")
@@ -219,7 +238,11 @@ class ReaderController:
             self.cancel_audio()
             self.session = DocumentSession(image_path)
             self.state = ReaderState.READING
-            self._start_ocr(self.session)
+            if sentences:
+                self.session.sentences = list(sentences)
+                self.session.mark_ocr_done()
+            else:
+                self._start_ocr(self.session, on_transcript)
             return self._new_audio_task(
                 "reading", ReaderState.READING,
                 prefix_notice="read_start", suffix_notice="read_done",
@@ -356,7 +379,7 @@ class ReaderController:
             }
 
     def sync_web_playback(self, generation, played_seconds):
-        """Reconcile the read cursor with audio actually played by a browser."""
+        """Reconcile the read cursor with audio actually heard by the listener."""
         if not isinstance(generation, int):
             raise ReaderError("Audio generation must be an integer.")
         if not isinstance(played_seconds, (int, float)) or not math.isfinite(played_seconds):
@@ -447,9 +470,10 @@ class ReaderController:
                     while (session.cursor >= len(session.sentences)
                            and not session.ocr_done and not task.cancel_event.is_set()):
                         session.condition.wait(0.1)
-                    if session.ocr_error:
-                        raise session.ocr_error
                     if session.cursor >= len(session.sentences):
+                        # Read everything recognized before reporting the error.
+                        if session.ocr_error and not task.cancel_event.is_set():
+                            raise session.ocr_error
                         if session.ocr_done:
                             completed_stream = True
                         break
@@ -478,8 +502,12 @@ class ReaderController:
                 else:
                     sentence_complete = True
 
-                if (sentence_complete and not task.cancel_event.is_set()
-                        and task.generation == self.generation):
+                # Commit under the controller lock: sync_web_playback() cancels and
+                # rewinds under it, so a late commit cannot undo that rewind.
+                with self.lock:
+                    if (not sentence_complete or task.cancel_event.is_set()
+                            or task.generation != self.generation):
+                        return
                     with task.progress_lock:
                         task.timeline.append(
                             (index, task.pcm_bytes / PCM_BYTES_PER_SEC)
